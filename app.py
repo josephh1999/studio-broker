@@ -46,12 +46,11 @@ def authorized(password):
     return hashlib.sha256(password.encode()).hexdigest() == want
 
 
-CHAT_PROVIDERS = ["groq", "gemini", "openrouter", "mistral", "nvidia", "cloudflare"]
+CHAT_PROVIDERS = ["groq", "gemini", "openrouter", "nvidia", "cloudflare"]
 PROVIDER_ENV = {
     "groq": "GROQ_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
-    "mistral": "MISTRAL_API_KEY",
     "nvidia": "NVIDIA_API_KEY",
     "cloudflare": "CLOUDFLARE_API_TOKEN",
     "tavily": "TAVILY_API_KEY",
