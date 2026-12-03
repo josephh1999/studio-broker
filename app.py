@@ -36,11 +36,19 @@ def keys_for(env_base):
     return out
 
 
-def authorized(password):
-    """True/False, or None when the broker password is not configured yet."""
+def authorized(password, agent_key=""):
+    """True/False, or None when no auth is configured yet.
+    Accepts the owner's app password (hash match) OR the agents' key
+    (BROKER_AGENT_KEY) so Muse and Instinct can call providers too —
+    owner's order 2026-12-03: providers answer all three, not only him."""
     want = os.environ.get("BROKER_PASS_HASH", "").strip().lower()
-    if not want or want == "pending":
+    akey = os.environ.get("BROKER_AGENT_KEY", "").strip()
+    hash_set = bool(want) and want != "pending"
+    agent_set = bool(akey) and akey.lower() != "pending"
+    if not hash_set and not agent_set:
         return None
+    if agent_set and agent_key and agent_key == akey:
+        return True
     if not password:
         return False
     return hashlib.sha256(password.encode()).hexdigest() == want
@@ -144,7 +152,7 @@ async def root():
 @app.post("/chat")
 async def chat(req: Request):
     body = await req.json()
-    auth = authorized(body.get("password", ""))
+    auth = authorized(body.get("password", ""), body.get("agent_key", ""))
     if auth is None:
         return JSONResponse({"error": "broker auth not configured"}, status_code=503)
     if not auth:
@@ -172,7 +180,7 @@ async def chat(req: Request):
 @app.post("/tts")
 async def tts(req: Request):
     body = await req.json()
-    auth = authorized(body.get("password", ""))
+    auth = authorized(body.get("password", ""), body.get("agent_key", ""))
     if auth is None:
         return JSONResponse({"error": "broker auth not configured"}, status_code=503)
     if not auth:
