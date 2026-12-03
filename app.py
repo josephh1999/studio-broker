@@ -46,12 +46,14 @@ def authorized(password):
     return hashlib.sha256(password.encode()).hexdigest() == want
 
 
-CHAT_PROVIDERS = ["groq", "gemini", "openrouter", "mistral"]
+CHAT_PROVIDERS = ["groq", "gemini", "openrouter", "mistral", "nvidia", "cloudflare"]
 PROVIDER_ENV = {
     "groq": "GROQ_API_KEY",
     "gemini": "GEMINI_API_KEY",
     "openrouter": "OPENROUTER_API_KEY",
     "mistral": "MISTRAL_API_KEY",
+    "nvidia": "NVIDIA_API_KEY",
+    "cloudflare": "CLOUDFLARE_API_TOKEN",
     "tavily": "TAVILY_API_KEY",
     "ocrspace": "OCRSPACE_API_KEY",
     "elevenlabs": "ELEVENLABS_API_KEY",
@@ -91,6 +93,26 @@ async def call_provider(name, k, messages, model):
             model or "mistral-small-latest",
             messages,
         )
+    if name == "nvidia":
+        return await call_openai_style(
+            "https://integrate.api.nvidia.com/v1/chat/completions",
+            k,
+            model or "minimaxai/minimax-m3.1-flash",
+            messages,
+        )
+    if name == "cloudflare":
+        acc = os.environ.get("CLOUDFLARE_ACCOUNT_ID", "").strip()
+        if not acc or acc == "PENDING":
+            raise ValueError("cloudflare account id not configured")
+        m = model or "@cf/meta/llama-3.3-70b-instruct-fp8-fast"
+        async with httpx.AsyncClient(timeout=60) as c:
+            r = await c.post(
+                f"https://api.cloudflare.com/client/v4/accounts/{acc}/ai/run/{m}",
+                headers={"Authorization": f"Bearer {k}", "Content-Type": "application/json"},
+                json={"messages": messages},
+            )
+            r.raise_for_status()
+            return r.json()["result"]["response"]
     if name == "gemini":
         m = model or "gemini-3-flash-preview"
         text = "\n".join(
