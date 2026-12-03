@@ -16,9 +16,19 @@ import os
 
 import httpx
 from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 app = FastAPI(title="studio-broker")
+# The owner's app runs in a browser on another origin; without CORS the
+# browser blocks every app->broker call (found by Instinct, 2026-12-03).
+# The broker stays auth-gated (owner password hash or agents key).
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 def key(name):
@@ -90,7 +100,7 @@ async def call_provider(name, k, messages, model):
         return await call_openai_style(
             "https://openrouter.ai/api/v1/chat/completions",
             k,
-            model or "meta-llama/llama-3.3-70b-instruct:free",
+            model or "openrouter/free",
             messages,
         )
     if name == "mistral":
