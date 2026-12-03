@@ -92,7 +92,7 @@ async def call_provider(name, k, messages, model):
             messages,
         )
     if name == "gemini":
-        m = model or "gemini-2.0-flash"
+        m = model or "gemini-3-flash-preview"
         text = "\n".join(
             f"{mm.get('role', 'user')}: {mm.get('content', '')}" for mm in messages
         )
