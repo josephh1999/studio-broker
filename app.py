@@ -4,6 +4,11 @@ Keys live ONLY as secret environment variables on this service.
 The app sends the owner's sign-in password with each request; the broker
 compares its SHA-256 hash against BROKER_PASS_HASH and calls the provider.
 The app never sees any provider key.
+
+Multi-account design (owner's order 2026-12-03): every provider may carry
+up to FOUR account keys — env NAME (account 1), NAME_2, NAME_3, NAME_4 —
+tried in account order; when one account's key is rejected or its quota is
+exhausted, the broker moves to the next account automatically.
 """
 import base64
 import hashlib
@@ -19,6 +24,16 @@ app = FastAPI(title="studio-broker")
 def key(name):
     v = os.environ.get(name, "").strip()
     return v if v and v != "PENDING" else ""
+
+
+def keys_for(env_base):
+    """All configured account keys for a provider, in account order 1..4."""
+    out = []
+    for suffix in ("", "_2", "_3", "_4"):
+        v = key(env_base + suffix)
+        if v:
+            out.append(v)
+    return out
 
 
 def authorized(password):
@@ -54,30 +69,29 @@ async def call_openai_style(url, k, model, messages):
         return r.json()["choices"][0]["message"]["content"]
 
 
-async def call_provider(name, messages, model):
+async def call_provider(name, k, messages, model):
     if name == "groq":
         return await call_openai_style(
             "https://api.groq.com/openai/v1/chat/completions",
-            key("GROQ_API_KEY"),
+            k,
             model or "llama-3.3-70b-versatile",
             messages,
         )
     if name == "openrouter":
         return await call_openai_style(
             "https://openrouter.ai/api/v1/chat/completions",
-            key("OPENROUTER_API_KEY"),
+            k,
             model or "meta-llama/llama-3.3-70b-instruct:free",
             messages,
         )
     if name == "mistral":
         return await call_openai_style(
             "https://api.mistral.ai/v1/chat/completions",
-            key("MISTRAL_API_KEY"),
+            k,
             model or "mistral-small-latest",
             messages,
         )
     if name == "gemini":
-        k = key("GEMINI_API_KEY")
         m = model or "gemini-2.0-flash"
         text = "\n".join(
             f"{mm.get('role', 'user')}: {mm.get('content', '')}" for mm in messages
@@ -94,13 +108,15 @@ async def call_provider(name, messages, model):
 
 @app.get("/")
 async def root():
-    configured = [n for n, env in PROVIDER_ENV.items() if key(env)]
+    configured = [n for n, env in PROVIDER_ENV.items() if keys_for(env)]
+    accounts = {n: len(keys_for(env)) for n, env in PROVIDER_ENV.items() if keys_for(env)}
     auth_set = os.environ.get("BROKER_PASS_HASH", "").strip() not in ("", "PENDING")
     return {
         "service": "studio-broker",
         "ok": True,
         "auth_configured": auth_set,
         "providers_configured": configured,
+        "provider_accounts": accounts,
     }
 
 
@@ -121,13 +137,12 @@ async def chat(req: Request):
     order += [p for p in CHAT_PROVIDERS if p not in order]
     errors = []
     for p in order:
-        if not key(PROVIDER_ENV[p]):
-            continue
-        try:
-            reply = await call_provider(p, messages, body.get("model"))
-            return {"reply": reply, "provider": p}
-        except Exception as e:  # noqa: BLE001 - report provider name only
-            errors.append(f"{p}: {type(e).__name__}")
+        for idx, k in enumerate(keys_for(PROVIDER_ENV[p])):
+            try:
+                reply = await call_provider(p, k, messages, body.get("model"))
+                return {"reply": reply, "provider": p, "account": idx + 1}
+            except Exception as e:  # noqa: BLE001 - report provider/account only
+                errors.append(f"{p}#{idx + 1}: {type(e).__name__}")
     return JSONResponse(
         {"error": "all providers failed", "details": errors}, status_code=502
     )
@@ -141,21 +156,24 @@ async def tts(req: Request):
         return JSONResponse({"error": "broker auth not configured"}, status_code=503)
     if not auth:
         return JSONResponse({"error": "unauthorized"}, status_code=401)
-    k = key("ELEVENLABS_API_KEY")
-    if not k:
+    ks = keys_for("ELEVENLABS_API_KEY")
+    if not ks:
         return JSONResponse({"error": "elevenlabs not configured"}, status_code=503)
     text = (body.get("text") or "").strip()
     if not text:
         return JSONResponse({"error": "no text"}, status_code=400)
     voice = body.get("voice_id") or "pNInz6obpgDQGcFmaJgB"
-    async with httpx.AsyncClient(timeout=120) as c:
-        r = await c.post(
-            f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
-            headers={"xi-api-key": k, "Content-Type": "application/json"},
-            json={"text": text, "model_id": "eleven_multilingual_v2"},
-        )
-        if r.status_code != 200:
-            return JSONResponse(
-                {"error": f"elevenlabs {r.status_code}"}, status_code=502
+    last_status = 0
+    for k in ks:
+        async with httpx.AsyncClient(timeout=120) as c:
+            r = await c.post(
+                f"https://api.elevenlabs.io/v1/text-to-speech/{voice}",
+                headers={"xi-api-key": k, "Content-Type": "application/json"},
+                json={"text": text, "model_id": "eleven_multilingual_v2"},
             )
-        return {"audio_b64": base64.b64encode(r.content).decode()}
+            if r.status_code == 200:
+                return {"audio_b64": base64.b64encode(r.content).decode()}
+            last_status = r.status_code
+            if r.status_code not in (401, 403, 429):
+                break
+    return JSONResponse({"error": f"elevenlabs {last_status}"}, status_code=502)
