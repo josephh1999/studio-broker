@@ -186,7 +186,7 @@ async def probe(req: Request):
     provider = body.get("provider")
     if provider not in CHAT_PROVIDERS:
         return JSONResponse({"error": "unknown provider"}, status_code=400)
-    keys = keys_for(provider)
+    keys = keys_for(PROVIDER_ENV[provider])
     if not keys:
         return JSONResponse({"ok": False, "provider": provider, "status": 0, "error": "no key configured"})
     last = None
