@@ -131,17 +131,30 @@ async def call_provider(name, k, messages, model):
             r.raise_for_status()
             return r.json()["result"]["response"]
     if name == "gemini":
-        m = model or "gemini-3-flash-preview"
+        # تدوير نماذج Gemini داخل الفرع نفسه (حل جذري لتعثّر نموذج واحد تحت الضغط):
+        # يُجرَّب النموذج المطلوب أو قائمة النماذج الحية بالترتيب قبل الاستسلام للسلسلة.
+        models = [model] if model else [
+            "gemini-3-flash-preview",
+            "gemini-flash-latest",
+            "gemini-flash-lite-latest",
+            "gemini-pro-latest",
+        ]
         text = "\n".join(
             f"{mm.get('role', 'user')}: {mm.get('content', '')}" for mm in messages
         )
+        last_err = None
         async with httpx.AsyncClient(timeout=60) as c:
-            r = await c.post(
-                f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={k}",
-                json={"contents": [{"parts": [{"text": text}]}]},
-            )
-            r.raise_for_status()
-            return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+            for m in models:
+                try:
+                    r = await c.post(
+                        f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent?key={k}",
+                        json={"contents": [{"parts": [{"text": text}]}]},
+                    )
+                    r.raise_for_status()
+                    return r.json()["candidates"][0]["content"]["parts"][0]["text"]
+                except Exception as e:  # نموذج متعثّر — جرّب التالي
+                    last_err = e
+        raise last_err if last_err else ValueError("gemini: no model tried")
     raise ValueError("unknown provider")
 
 
