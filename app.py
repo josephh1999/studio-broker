@@ -175,8 +175,8 @@ async def root():
 @app.post("/probe")
 async def probe(req: Request):
     """Strict single-provider test for the mini tester app: calls exactly the
-    requested provider with its stored account-1 key — no fallback — and
-    returns the real status + a sample of the reply."""
+    requested provider with its stored account keys — no fallback — and
+    returns the real outcome + a sample of the reply."""
     body = await req.json()
     auth = authorized(body.get("password", ""), body.get("agent_key", ""))
     if auth is None:
@@ -189,15 +189,15 @@ async def probe(req: Request):
     keys = keys_for(PROVIDER_ENV[provider])
     if not keys:
         return JSONResponse({"ok": False, "provider": provider, "status": 0, "error": "no key configured"})
-    last = None
-    for key in keys:
-        r = await call_provider(provider, key, [{"role": "user", "content": "Reply with exactly: OK"}], None)
-        if r:
-            return JSONResponse({"ok": True, "provider": provider, "status": 200, "sample": (r.get("reply") or "")[:160]})
-        last = LAST_ERROR.get(provider) or {}
-        if last.get("status") not in (401, 403):
-            break
-    return JSONResponse({"ok": False, "provider": provider, "status": (last or {}).get("status", 0), "error": str((last or {}).get("error", ""))[:220]})
+    last_error = ""
+    for k in keys:
+        try:
+            reply = await call_provider(provider, k, [{"role": "user", "content": "Reply with exactly: OK"}], None)
+            return JSONResponse({"ok": True, "provider": provider, "status": 200, "sample": (reply or "")[:160]})
+        except Exception as e:  # noqa: BLE001 - the tester needs the real reason
+            last_error = (type(e).__name__ + ": " + str(e))[:220]
+    return JSONResponse({"ok": False, "provider": provider, "status": 0, "error": last_error})
+
 
 @app.post("/chat")
 async def chat(req: Request):
