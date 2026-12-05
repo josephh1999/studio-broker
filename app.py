@@ -165,11 +165,13 @@ async def call_provider(name, k, messages, model):
 # SAME Workers:
 #   /api/bridge/* -> https://studio-bridge.jalyazidiie.workers.dev/*
 #   /api/router/* -> https://freellmapi-router.jalyazidiie.workers.dev/*
+#   /api/tester/* -> https://provider-tester.jalyazidiie.workers.dev/*
 # Method, query string, body and the auth headers are forwarded exactly as
 # received — nothing is injected, checked or stored here.
 # CORS preflight is answered by the CORSMiddleware above (allow *).
 BRIDGE_BASE = "https://studio-bridge.jalyazidiie.workers.dev"
 ROUTER_BASE = "https://freellmapi-router.jalyazidiie.workers.dev"
+TESTER_BASE = "https://provider-tester.jalyazidiie.workers.dev"
 PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 
@@ -205,6 +207,17 @@ async def bridge_proxy(req: Request, path: str = ""):
 async def router_proxy(req: Request, path: str = ""):
     return await _passthrough(
         req, ROUTER_BASE, path, ("Authorization", "Content-Type")
+    )
+
+
+@app.api_route("/api/tester/{path:path}", methods=PROXY_METHODS)
+@app.api_route("/api/tester", methods=PROXY_METHODS)
+async def tester_proxy(req: Request, path: str = ""):
+    return await _passthrough(
+        req,
+        TESTER_BASE,
+        path,
+        ("Authorization", "X-Entry-Key", "X-Owner-Key", "Content-Type"),
     )
 
 
