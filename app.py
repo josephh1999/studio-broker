@@ -17,7 +17,7 @@ import os
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 
 app = FastAPI(title="studio-broker")
 # The owner's app runs in a browser on another origin; without CORS the
@@ -156,6 +156,44 @@ async def call_provider(name, k, messages, model):
                     last_err = e
         raise last_err if last_err else ValueError("gemini: no model tried")
     raise ValueError("unknown provider")
+
+
+# ---------------------------------------------------------------------------
+# Bridge transport fallback (owner's order 2026-12-05): the apps normally
+# call the studio bridge Worker directly, but some networks cannot resolve
+# *.workers.dev at all. This route is a PURE PASS-THROUGH proxy to the SAME
+# bridge: /api/bridge/* -> https://studio-bridge.jalyazidiie.workers.dev/*
+# Method, query string, body and the X-Entry-Key / X-Owner-Key headers are
+# forwarded exactly as received — no key is injected, checked or stored here.
+# CORS preflight is answered by the CORSMiddleware above (allow *).
+BRIDGE_BASE = "https://studio-bridge.jalyazidiie.workers.dev"
+
+
+@app.api_route(
+    "/api/bridge/{path:path}",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+)
+@app.api_route(
+    "/api/bridge",
+    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+)
+async def bridge_proxy(req: Request, path: str = ""):
+    url = f"{BRIDGE_BASE}/{path}" if path else BRIDGE_BASE
+    if req.url.query:
+        url += "?" + req.url.query
+    headers = {}
+    for h in ("X-Entry-Key", "X-Owner-Key", "Content-Type"):
+        v = req.headers.get(h)
+        if v:
+            headers[h] = v
+    body = await req.body()
+    async with httpx.AsyncClient(timeout=60) as c:
+        r = await c.request(req.method, url, headers=headers, content=body)
+    return Response(
+        content=r.content,
+        status_code=r.status_code,
+        media_type=r.headers.get("content-type", "application/json"),
+    )
 
 
 @app.get("/")
