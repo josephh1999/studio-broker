@@ -159,30 +159,26 @@ async def call_provider(name, k, messages, model):
 
 
 # ---------------------------------------------------------------------------
-# Bridge transport fallback (owner's order 2026-12-05): the apps normally
-# call the studio bridge Worker directly, but some networks cannot resolve
-# *.workers.dev at all. This route is a PURE PASS-THROUGH proxy to the SAME
-# bridge: /api/bridge/* -> https://studio-bridge.jalyazidiie.workers.dev/*
-# Method, query string, body and the X-Entry-Key / X-Owner-Key headers are
-# forwarded exactly as received — no key is injected, checked or stored here.
+# Worker transport fallbacks (owner's order 2026-12-05): the apps normally
+# call the Cloudflare Workers directly, but some networks cannot resolve
+# *.workers.dev at all. These routes are PURE PASS-THROUGH proxies to the
+# SAME Workers:
+#   /api/bridge/* -> https://studio-bridge.jalyazidiie.workers.dev/*
+#   /api/router/* -> https://freellmapi-router.jalyazidiie.workers.dev/*
+# Method, query string, body and the auth headers are forwarded exactly as
+# received — nothing is injected, checked or stored here.
 # CORS preflight is answered by the CORSMiddleware above (allow *).
 BRIDGE_BASE = "https://studio-bridge.jalyazidiie.workers.dev"
+ROUTER_BASE = "https://freellmapi-router.jalyazidiie.workers.dev"
+PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 
-@app.api_route(
-    "/api/bridge/{path:path}",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-)
-@app.api_route(
-    "/api/bridge",
-    methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-)
-async def bridge_proxy(req: Request, path: str = ""):
-    url = f"{BRIDGE_BASE}/{path}" if path else BRIDGE_BASE
+async def _passthrough(req: Request, base: str, path: str, forward_headers):
+    url = f"{base}/{path}" if path else base
     if req.url.query:
         url += "?" + req.url.query
     headers = {}
-    for h in ("X-Entry-Key", "X-Owner-Key", "Content-Type"):
+    for h in forward_headers:
         v = req.headers.get(h)
         if v:
             headers[h] = v
@@ -193,6 +189,22 @@ async def bridge_proxy(req: Request, path: str = ""):
         content=r.content,
         status_code=r.status_code,
         media_type=r.headers.get("content-type", "application/json"),
+    )
+
+
+@app.api_route("/api/bridge/{path:path}", methods=PROXY_METHODS)
+@app.api_route("/api/bridge", methods=PROXY_METHODS)
+async def bridge_proxy(req: Request, path: str = ""):
+    return await _passthrough(
+        req, BRIDGE_BASE, path, ("X-Entry-Key", "X-Owner-Key", "Content-Type")
+    )
+
+
+@app.api_route("/api/router/{path:path}", methods=PROXY_METHODS)
+@app.api_route("/api/router", methods=PROXY_METHODS)
+async def router_proxy(req: Request, path: str = ""):
+    return await _passthrough(
+        req, ROUTER_BASE, path, ("Authorization", "Content-Type")
     )
 
 
