@@ -10,9 +10,11 @@ up to FOUR account keys — env NAME (account 1), NAME_2, NAME_3, NAME_4 —
 tried in account order; when one account's key is rejected or its quota is
 exhausted, the broker moves to the next account automatically.
 """
+import asyncio
 import base64
 import hashlib
 import os
+import time
 
 import httpx
 from fastapi import FastAPI, Request
@@ -175,6 +177,25 @@ TESTER_BASE = "https://provider-tester.jalyazidiie.workers.dev"
 PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 
+# --- Bridge GET cache (2026-12-05 emergency) -------------------------------
+# Every app/hook polls GET /api/bridge/entries every 5-15s; each poll used
+# to hit the Durable Object and re-read ALL rows, exhausting the free
+# 5M row-reads/day quota. A 10s TTL cache + single-flight collapses all
+# pollers into at most one upstream read per TTL per instance. Mutations
+# invalidate immediately; on upstream error a stale copy is served if held.
+BRIDGE_CACHE_TTL = 10.0
+_bridge_cache = {}          # key -> (expires_at, status, content, media_type)
+_bridge_locks = {}          # key -> asyncio.Lock (single-flight)
+
+
+def _bridge_cache_key(req: Request, path: str) -> str:
+    # Auth headers are part of the key (hashed, never stored raw) so a
+    # response fetched with one key is never served to another caller.
+    auth = (req.headers.get("X-Entry-Key", "") + "|" + req.headers.get("X-Owner-Key", ""))
+    digest = hashlib.sha256(auth.encode()).hexdigest()[:16]
+    return f"{path}?{req.url.query}#{digest}"
+
+
 async def _passthrough(req: Request, base: str, path: str, forward_headers):
     url = f"{base}/{path}" if path else base
     if req.url.query:
@@ -197,9 +218,39 @@ async def _passthrough(req: Request, base: str, path: str, forward_headers):
 @app.api_route("/api/bridge/{path:path}", methods=PROXY_METHODS)
 @app.api_route("/api/bridge", methods=PROXY_METHODS)
 async def bridge_proxy(req: Request, path: str = ""):
-    return await _passthrough(
-        req, BRIDGE_BASE, path, ("X-Entry-Key", "X-Owner-Key", "Content-Type")
-    )
+    headers = ("X-Entry-Key", "X-Owner-Key", "Content-Type")
+    cacheable = req.method == "GET" and path in ("entries", "events")
+    if not cacheable:
+        resp = await _passthrough(req, BRIDGE_BASE, path, headers)
+        if req.method in ("POST", "PUT", "DELETE") and resp.status_code < 300:
+            _bridge_cache.clear()  # next poll sees the mutation at once
+        return resp
+    ckey = _bridge_cache_key(req, path)
+    now = time.monotonic()
+    hit = _bridge_cache.get(ckey)
+    if hit and hit[0] > now:
+        return Response(content=hit[2], status_code=hit[1], media_type=hit[3])
+    lock = _bridge_locks.setdefault(ckey, asyncio.Lock())
+    async with lock:  # single-flight: concurrent pollers share one fetch
+        hit = _bridge_cache.get(ckey)
+        if hit and hit[0] > time.monotonic():
+            return Response(content=hit[2], status_code=hit[1], media_type=hit[3])
+        try:
+            resp = await _passthrough(req, BRIDGE_BASE, path, headers)
+        except Exception:
+            if hit:  # stale-on-error beats a hard failure for pollers
+                return Response(content=hit[2], status_code=hit[1], media_type=hit[3])
+            raise
+        if resp.status_code == 200:
+            _bridge_cache[ckey] = (
+                time.monotonic() + BRIDGE_CACHE_TTL,
+                resp.status_code,
+                resp.body,
+                resp.media_type or "application/json",
+            )
+        elif hit and resp.status_code >= 500:
+            return Response(content=hit[2], status_code=hit[1], media_type=hit[3])
+        return resp
 
 
 @app.api_route("/api/router/{path:path}", methods=PROXY_METHODS)
