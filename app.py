@@ -174,6 +174,7 @@ async def call_provider(name, k, messages, model):
 BRIDGE_BASE = "https://studio-bridge.jalyazidiie.workers.dev"
 ROUTER_BASE = "https://freellmapi-router.jalyazidiie.workers.dev"
 TESTER_BASE = "https://provider-tester.jalyazidiie.workers.dev"
+FCM_BASE = "https://studio-fcm.jalyazidiie.workers.dev"
 PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 
 
@@ -269,6 +270,17 @@ async def tester_proxy(req: Request, path: str = ""):
         TESTER_BASE,
         path,
         ("Authorization", "X-Entry-Key", "X-Owner-Key", "Content-Type"),
+    )
+
+
+@app.api_route("/api/fcm/{path:path}", methods=PROXY_METHODS)
+@app.api_route("/api/fcm", methods=PROXY_METHODS)
+async def fcm_proxy(req: Request, path: str = ""):
+    return await _passthrough(
+        req,
+        FCM_BASE,
+        path,
+        ("X-Entry-Key", "X-Owner-Key", "Content-Type"),
     )
 
 
