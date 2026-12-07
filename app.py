@@ -172,6 +172,8 @@ async def call_provider(name, k, messages, model):
 # received — nothing is injected, checked or stored here.
 # CORS preflight is answered by the CORSMiddleware above (allow *).
 BRIDGE_BASE = "https://studio-bridge.jalyazidiie.workers.dev"
+# Gate (2026-12-07): /api/bridge/* requires one of the ecosystem entry keys.
+BRIDGE_ENTRY_KEYS = {'application/json', 'yazidi-edit-2026'}
 ROUTER_BASE = "https://freellmapi-router.jalyazidiie.workers.dev"
 TESTER_BASE = "https://provider-tester.jalyazidiie.workers.dev"
 FCM_BASE = "https://studio-fcm.jalyazidiie.workers.dev"
@@ -219,6 +221,8 @@ async def _passthrough(req: Request, base: str, path: str, forward_headers):
 @app.api_route("/api/bridge/{path:path}", methods=PROXY_METHODS)
 @app.api_route("/api/bridge", methods=PROXY_METHODS)
 async def bridge_proxy(req: Request, path: str = ""):
+    if req.headers.get("X-Entry-Key", "") not in BRIDGE_ENTRY_KEYS:
+        return Response(content="{\"ok\":false,\"error\":\"unauthorized\"}", status_code=401, media_type="application/json")
     headers = ("X-Entry-Key", "X-Owner-Key", "Content-Type")
     cacheable = req.method == "GET" and path in ("entries", "events")
     if not cacheable:
