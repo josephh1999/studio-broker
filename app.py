@@ -173,7 +173,7 @@ async def call_provider(name, k, messages, model):
 # CORS preflight is answered by the CORSMiddleware above (allow *).
 BRIDGE_BASE = "https://studio-bridge.jalyazidiie.workers.dev"
 # Gate (2026-12-07): /api/bridge/* requires one of the ecosystem entry keys.
-BRIDGE_ENTRY_KEYS = {'application/json', 'yazidi-edit-2026'}
+BRIDGE_ENTRY_KEYS = {'yazidi-edit-2026'}
 ROUTER_BASE = "https://freellmapi-router.jalyazidiie.workers.dev"
 TESTER_BASE = "https://provider-tester.jalyazidiie.workers.dev"
 FCM_BASE = "https://studio-fcm.jalyazidiie.workers.dev"
